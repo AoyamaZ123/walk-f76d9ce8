@@ -149,6 +149,14 @@
    return new Response(await get(data[filename],filename.startsWith('m-')?0:1),{headers:{'Content-Type':'application/octet-stream'}})
  }
  document.open();document.write(html);document.close()
+ Object.defineProperty(window,'__complete99',{value:async names=>{
+  if(!store||!names.every(name=>data[name]))return false
+  for(const name of names){
+   const hit=await store.match(new URL('./'+data[name],location.href).href)
+   if(!hit||hit.headers.get('x-local-complete')!=='1')return false
+  }
+  return true
+ }})
  const root99=document.querySelector('#message')
  if(root99){
   const tag=document.createElement('div')
