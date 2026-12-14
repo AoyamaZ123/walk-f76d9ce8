@@ -25,6 +25,94 @@
   const msg=restored?'正在恢复上次保存的模型':navigator.onLine===false?'等待网络恢复，已下载的部分会保留':busy?'连接恢复中，已下载的部分会保留':'正在下载模型'
   tag.textContent=msg+'  ·  '+(total/1048576).toFixed(1)+' MB'
  }
+ // Same-repository fallback. Never send a view, key, request query,
+ // cookies, page address or version pointer to the asset host.
+ const owner110=location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i)?.[1]
+ const dir110=location.pathname.match(/^\/([a-z0-9._-]+)\/(?:index\.html)?$/i)?.[1]
+ const backup110=owner110&&dir110&&location.protocol==='https:'?'//raw.githubusercontent.com/'+owner110+'/'+dir110+'/main/':''
+ const link110=[{rate:0,block:0},{rate:0,block:0}]
+ let fav110=0,trial110=false
+ function observe110(id,n,ms){
+  if(n<32768||ms<1)return
+  const signal=link110[id]
+  const rate=Math.min(8000,n/ms)
+  signal.rate=signal.rate?signal.rate*.55+rate*.45:rate
+  signal.block=0
+ }
+ async function connect110(path,url,offset,signal,attempt,update){
+  const headers=offset?{Range:'bytes='+offset+'-'}:{}
+  const opts={credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',headers}
+  if(!backup110||path==='now.bin'||!/^([0-9a-f]{28})\.bin$/.test(path)){
+   return {r:await net(url,{...opts,signal}),head:[],lane:0}
+  }
+  const pool=link110
+  let lane=attempt%2?1-fav110:fav110
+  if(pool[lane].block>Date.now()&&pool[1-lane].block<=Date.now())lane=1-lane
+  // Test the alternative only if the preferred request is still waiting
+  // for its first small slice. Limit to one speculative request per page.
+  const ctrls=[new AbortController(),new AbortController()]
+  const abortAll=()=>{for(const c of ctrls)c.abort()}
+  if(signal.aborted)abortAll()
+  else signal.addEventListener('abort',abortAll,{once:true})
+  let probing=false,timer,selected=false,count=0,failed=0
+  const index=name=>name?backup110+path:url
+  return await new Promise((resolve,reject)=>{
+   function finish(){
+    clearTimeout(timer);selected=true
+    if(probing)trial110=false
+   }
+   async function run(id){
+    if(selected)return
+    count++
+    const begin=performance.now()
+    try{
+     const r=await net(index(id),{...opts,signal:ctrls[id].signal})
+     if(!r.ok||/text\/html/i.test(r.headers.get('content-type')||'')){
+      const e=Error('HTTP '+r.status);e.status=r.status;throw e
+     }
+     if(r.status===206){
+      const range=r.headers.get('content-range')
+      if(range&&!range.startsWith('bytes '+offset+'-'))throw Error('Range')
+      // On a cross-origin range the exact suffix is also authenticated
+      // after joining, even if the browser hides Content-Range.
+      if(!range&&(!id||!offset))throw Error('Range')
+     }
+     let read=0
+     const head=[],reader=r.body?.getReader?.()
+     if(reader)while(read<131072){
+      const a=await reader.read()
+      if(a.done)break
+      if(selected)return
+      head.push(a.value);read+=a.value.length
+      if(id===lane)update(read)
+     }
+     if(selected)return
+     const ms=performance.now()-begin
+     observe110(id,read,ms)
+     if(id!==lane)pool[lane].block=Date.now()+17000
+     fav110=id
+     finish()
+     ctrls[1-id].abort()
+     resolve({r,reader,head,lane:id})
+    }catch(e){
+     if(selected)return
+     failed++
+     pool[id].block=Date.now()+(id?65000:14000)
+     if(count===1&&!signal.aborted&&navigator.onLine!==false&&pool[1-id].block<=Date.now()){
+      clearTimeout(timer);run(1-id);return
+     }
+     if(failed===count){
+      finish();reject(e)
+     }
+    }
+   }
+   timer=setTimeout(()=>{
+    if(selected||signal.aborted||trial110||count>1||navigator.onLine===false||pool[1-lane].block>Date.now())return
+    probing=true;trial110=true;run(1-lane)
+   },navigator.connection?.saveData?4800:2450)
+   run(lane)
+  })
+ }
  const save=async(url,b,done=false)=>{
   if(!store)return
   try{await store.put(url,new Response(b,{headers:{'x-local-complete':done?'1':'0'}}))}catch{}
@@ -85,15 +173,15 @@
       states.set(path,1)
       watch(14000+Math.min(18000,attempts*5000))
       const url=uri+(attempts?'?r='+Date.now():manifest?'?t='+Math.floor(Date.now()/120000):'')
-      const r=await net(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal,cache:'no-store',
-        headers:resume?{Range:'bytes='+n+'-'}:{}})
+      const transport=await connect110(path,url,n,ctrl.signal,attempts,k=>{progress(path,n+k);watch(18000)}).catch(e=>{if(e.status===416)fresh();throw e})
+      const {r}=transport
       if(!r.ok||/text\/html/i.test(r.headers.get('content-type')||'')){
        if(r.status===416)fresh()
        throw Error('HTTP '+r.status)
       }
       if(r.status===206){
        const range=(r.headers.get('content-range')||'').match(/^bytes (\d+)-(\d+)\/(\d+)$/)
-       if(!range||Number(range[1])!==n||r.headers.get('content-encoding')){fresh();throw Error('Range')}
+       if((!range&&(!transport.lane||!resume))||(range&&Number(range[1])!==n)||r.headers.get('content-encoding')){fresh();throw Error('Range')}
       }else if(resume)fresh()
       watch(18000)
       const append=a=>{
@@ -102,7 +190,8 @@
        if(!manifest)progress(path,n)
       }
       if(r.body&&r.body.getReader){
-       const reader=r.body.getReader()
+       const reader=transport.reader||r.body.getReader()
+       for(const pending of transport.head)append(pending)
        for(;;){
         const step=await reader.read()
         if(step.done)break
@@ -260,14 +349,21 @@
   clock=setInterval(update,180);attach()
  }
  turn108().catch(()=>{})
- const live=version(b=>{proof=b})
+ const stamped=Uint8Array.from(atob('SYFV8CAWQKKUXG1tnrx7bZQxhcaBnoaK2WShNRo0ZfzcPBf7K7c8nJXFKYOicXcLIdXu1PuiumlMh7w1S2JW5hzDZmC6LQpvO6aZ1la1pepq8fg+hogmbZyNXYW8m6EGW2RDp1tedB3WqKsSSjm/2TTD'),c=>c.charCodeAt(0))
+ let liveProof
+ const live=version(b=>{liveProof=b})
+ // Avoid an extra DNS/HTTP round-trip on a congested line. The pointer
+ // included in the encrypted landing page is a verified release too.
+ const embedded=open(stamped).then(decode).catch(()=>null)
+ const check=live.catch(()=>null)
  const remembered=await old
  let restored=false,latest
- if(remembered){
-  const head=await Promise.race([live.catch(()=>null),pause(3500)])
-  restored=!head
-  latest=head||remembered
- }else latest=await live
+ const shipped=await embedded
+ if(!shipped)throw new DOMException('Key','OperationError')
+ const head=await Promise.race([check,pause(1280)])
+ if(head){latest=head;proof=liveProof}
+ else if(remembered){latest=remembered;restored=true}
+ else{latest=shipped;proof=stamped}
  const [start,rev,fallback]=latest
  if(restored)say.textContent='网络较慢，正在打开上次保存的模型…'
  let record
