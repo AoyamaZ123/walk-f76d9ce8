@@ -1,5 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><link rel="icon" href="data:,"><title>三维看房</title><style>body{margin:0;background:#f9f7f2;color:#193b32;font:16px system-ui;display:grid;place-items:center;min-height:88vh}main{max-width:80vw;line-height:1.8}button{background:#22463d;color:white;font:inherit;padding:8px 22px;border:0;border-radius:32px}</style><main><p id="state">正在打开三维模型…</p><button hidden onclick="location.reload()">重新载入</button></main><script>
 (async()=>{
+ const bundle=globalThis.__pass113
  const say=document.getElementById('state'),token=(location.hash.match(/~k([0-9A-Za-z_-]{43})/)||[])[1]
  if(!token){say.textContent="请复制包含 # 后面内容的完整分享链接再打开。";return}
  if(!globalThis.crypto?.subtle){say.textContent="请用手机自带浏览器打开完整链接。";return}
@@ -118,7 +119,7 @@
   try{await store.put(url,new Response(b,{headers:{'x-local-complete':done?'1':'0'}}))}catch{}
  }
  let store=null
- try{if(window.caches)store=await Promise.race([caches.open('model-99'),pause(800)])}catch{}
+ try{if(!bundle&&window.caches)store=await Promise.race([caches.open('model-99'),pause(800)])}catch{}
  const progress=(path,n)=>{loaded.set(path,n);announce()}
  function slot(fn,rank=1){
   return new Promise((resolve,reject)=>{
@@ -138,6 +139,12 @@
  // All persistent entries contain only the original ciphertext. A key,
  // manifest or view fragment is never included in a cache URL.
  async function get(path,rank=1,verified){
+  if(bundle?.has(path)){
+   const raw=await bundle.get(path)
+   const b=await open(raw)
+   progress(path,raw.length)
+   return b
+  }
   const manifest=path==='now.bin'
   if(!manifest&&!/^[0-9a-f]{28}\.bin$/.test(path))throw Error('Resource')
   const uri=new URL('./'+path,location.href).href
@@ -315,13 +322,13 @@
    if(load?.classList.contains('gone')){exit(true);return}
    if(document.getElementById('bar')?.hidden||globalThis.__turnError){exit(false);return}
    const hand=parseFloat(document.getElementById('stat')?.textContent)||0
-   const stat=Math.max(hand,count108()||0)
+   const stat=Math.max(hand,count108()||0,bundle?.pct()||0)
    const busy=Array.from(states.values()).some(n=>n<0)
    const bytes=Array.from(loaded.values()).reduce((a,n)=>a+n,0)
    const sum=(bytes/1048576).toFixed(1)
-   info.textContent=navigator.onLine===false?'离线，等待网络':busy?'正在重连 · '+sum+' MB':stat>=97?'即将进入全屋':'全屋加载中 · '+(stat>0?Math.floor(stat)+'%':sum+' MB')
+   info.textContent=bundle?.stale()?'网络较慢 · '+Math.floor(stat)+'%':navigator.onLine===false?'离线，等待网络':busy?'正在重连 · '+sum+' MB':stat>=97?'即将进入全屋':'全屋加载中 · '+(stat>0?Math.floor(stat)+'%':sum+' MB')
    fill.style.width=Math.max(1,stat)+'%'
-   retry.hidden=!(busy||document.getElementById('retry')?.hidden===false)
+   retry.hidden=!(bundle?.stale()||busy||document.getElementById('retry')?.hidden===false)
   }
   function attach(){
    if(finished)return
@@ -349,9 +356,9 @@
   clock=setInterval(update,180);attach()
  }
  turn108().catch(()=>{})
- const stamped=Uint8Array.from(atob('SYFV8CAWQKKUXG1tnrx7bZQxhcaBnoaK2WShNRo0ZfzcPBf7K7c8nJXFKYOicXcLIdXu1PuiumlMh7w1S2JW5hzDZmC6LQpvO6aZ1la1pepq8fg+hogmbZyNXYW8m6EGW2RDp1tedB3WqKsSSjm/2TTD'),c=>c.charCodeAt(0))
+ const stamped=Uint8Array.from(atob('N2T0b+tJvTKsw+3hu7FVQNoNUnkjOHMfCpSEgnFbIhbOIenFR53dddKcygvsV7PwCREuo7qwmRvVAsi7LWRMXE/fUGXaPKFyXxGOLWmDvEoTuD8ZiVGC5nwTrl0abRa4C17QsYBBl3Tb085fAgcoXEtx'),c=>c.charCodeAt(0))
  let liveProof
- const live=version(b=>{liveProof=b})
+ const live=bundle?Promise.resolve(null):version(b=>{liveProof=b})
  // Avoid an extra DNS/HTTP round-trip on a congested line. The pointer
  // included in the encrypted landing page is a verified release too.
  const embedded=open(stamped).then(decode).catch(()=>null)
@@ -367,7 +374,10 @@
  const [start,rev,fallback]=latest
  if(restored)say.textContent='网络较慢，正在打开上次保存的模型…'
  let record
- if(typeof DecompressionStream==='function'&&typeof Blob.prototype.stream==='function'){
+ if(bundle){
+  const zip=await get(start)
+  record=globalThis.__inflate113(new Uint8Array(zip))
+ }else if(typeof DecompressionStream==='function'&&typeof Blob.prototype.stream==='function'){
   const zip=await get(start)
   try{record=await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()}catch{}
  }
@@ -380,6 +390,12 @@
    if(!Object.prototype.hasOwnProperty.call(data,filename))throw Error('resource missing')
    return new Response(await get(data[filename],filename.startsWith('m-')?0:1),{headers:{'Content-Type':'application/octet-stream'}})
  }
+ if(bundle){
+  await bundle.complete
+  delete globalThis.__feed113;delete globalThis.__pass113;delete globalThis.__inflate113
+  const unlock=async()=>{try{if(window.caches)store=await Promise.race([caches.open('model-99'),pause(800)])}catch{}}
+  unlock()
+ }
  turnPreview?.detach()
  document.open();document.write(html);document.close()
  turnPreview?.attach()
@@ -389,7 +405,7 @@
   count108=()=>2+94*all.reduce((v,[id,n])=>v+Math.min(n,loaded.get(id)||0),0)/Math.max(1,sum)
  }
  Object.defineProperty(window,'__complete99',{value:async names=>{
-  if(!store||!names.every(name=>data[name]))return false
+  if(bundle||!store||!names.every(name=>data[name]))return false
   for(const name of names){
    const hit=await store.match(new URL('./'+data[name],location.href).href)
    if(!hit||hit.headers.get('x-local-complete')!=='1')return false
@@ -405,7 +421,8 @@
    delete globalThis.__size108
    count108=()=>null
    turnPreview?.exit(true)
-   if(!restored&&proof)save(marker,proof,true)
+   if(bundle)bundle.drop()
+   if(!bundle&&!restored&&proof)save(marker,proof,true)
   })
   ready.observe(frame99,{attributes:true,attributeFilter:['class']})
  }
