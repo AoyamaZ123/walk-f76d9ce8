@@ -8,17 +8,21 @@
  const net=window.fetch.bind(window),pause=t=>new Promise(r=>setTimeout(r,t))
  const open=b=>crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12)},key,b.subarray(12))
  const queue=[],states=new Map(),loaded=new Map()
- let inflight=0,stalls=0,wire=0,lastPrint=0,batch=''
+ let inflight=0,stalls=0,lastPrint=0
  const announce=()=>{
   if(Date.now()-lastPrint<310)return
   lastPrint=Date.now()
   const box=document.getElementById('load')
-  if(!box||box.hidden||box.classList.contains('gone'))return
+  if(!box){
+   if(say.isConnected&&navigator.onLine===false)say.textContent='暂时离线，网络恢复后会接着加载。'
+   return
+  }
+  if(box.hidden||box.classList.contains('gone'))return
   const tag=document.getElementById('transfer99')
   if(!tag)return
   const total=Array.from(loaded.values()).reduce((a,n)=>a+n,0)
   const busy=Array.from(states.values()).filter(q=>q<0).length
-  const msg=busy?'连接恢复中，已下载的部分会保留':batch||'正在下载模型'
+  const msg=restored?'正在恢复上次保存的模型':navigator.onLine===false?'等待网络恢复，已下载的部分会保留':busy?'连接恢复中，已下载的部分会保留':'正在下载模型'
   tag.textContent=msg+'  ·  '+(total/1048576).toFixed(1)+' MB'
  }
  const save=async(url,b,done=false)=>{
@@ -45,7 +49,7 @@
  }
  // All persistent entries contain only the original ciphertext. A key,
  // manifest or view fragment is never included in a cache URL.
- async function get(path,rank=1){
+ async function get(path,rank=1,verified){
   const manifest=path==='now.bin'
   if(!manifest&&!/^[0-9a-f]{28}\.bin$/.test(path))throw Error('Resource')
   const uri=new URL('./'+path,location.href).href
@@ -93,7 +97,7 @@
       }else if(resume)fresh()
       watch(18000)
       const append=a=>{
-       parts.push(a);n+=a.byteLength;wire+=a.byteLength
+       parts.push(a);n+=a.byteLength
        if(n>8388608)throw Error('Size')
        if(!manifest)progress(path,n)
       }
@@ -117,6 +121,7 @@
        throw e
       }
       if(!manifest)await save(uri,b,true)
+      else verified?.(b)
       states.delete(path);stalls=Math.max(0,stalls-1)
       return clear
      }finally{clearTimeout(timer)}
@@ -127,13 +132,49 @@
     stalls++;states.set(path,-1);announce()
     await snap()
     attempts=n>before+32768?1:attempts+1
-    if(attempts>=(manifest?3:6))throw e
+    if(navigator.onLine===false){
+     states.set(path,-1);announce()
+     // Do not exhaust the retry count while the phone switches networks.
+     await new Promise(resolve=>{
+      const up=()=>{clearTimeout(timer);removeEventListener('online',up);resolve()}
+      const timer=setTimeout(up,12000)
+      addEventListener('online',up)
+     })
+     if(navigator.onLine!==false)attempts=0
+     else attempts=Math.min(attempts,2)
+    }
+    if(attempts>=(manifest?3:6)){states.delete(path);throw e}
     await pause(Math.min(3900,250*Math.pow(2,attempts-1))+Math.random()*200)
    }
   }
  }
- const version=async()=>decode(await get('now.bin'))
- const [start,rev,fallback]=await version()
+ // Remember a version only after its first interactive frame. The stored
+ // marker is the original authenticated ciphertext. Never cache a secret,
+ // route, cleartext manifest or executable application string.
+ const marker=new URL('./last-opened',location.href).href
+ let proof
+ const version=async cb=>decode(await get('now.bin',-2,cb))
+ const old=(async()=>{
+  if(!store)return
+  try{
+   const r=await store.match(marker)
+   if(r){
+    const pointer=decode(await open(new Uint8Array(await r.arrayBuffer())))
+    const hit=await store.match(new URL('./'+pointer[0],location.href).href)
+    if(hit?.headers.get('x-local-complete')==='1')return pointer
+   }
+  }catch{}
+ })()
+ const live=version(b=>{proof=b})
+ const remembered=await old
+ let restored=false,latest
+ if(remembered){
+  const head=await Promise.race([live.catch(()=>null),pause(3500)])
+  restored=!head
+  latest=head||remembered
+ }else latest=await live
+ const [start,rev,fallback]=latest
+ if(restored)say.textContent='网络较慢，正在打开上次保存的模型…'
  let record
  if(typeof DecompressionStream==='function'&&typeof Blob.prototype.stream==='function'){
   const zip=await get(start)
@@ -157,6 +198,15 @@
   }
   return true
  }})
+ const frame99=document.getElementById('load')
+ if(frame99){
+  const ready=new MutationObserver(()=>{
+   if(!frame99.classList.contains('gone'))return
+   ready.disconnect()
+   if(!restored&&proof)save(marker,proof,true)
+  })
+  ready.observe(frame99,{attributes:true,attributeFilter:['class']})
+ }
  const root99=document.querySelector('#message')
  if(root99){
   const tag=document.createElement('div')
@@ -165,6 +215,7 @@
   root99.insertAdjacentElement('afterend',tag)
  }
  document.addEventListener('visibilitychange',announce)
+ addEventListener('online',announce);addEventListener('offline',announce)
  Object.defineProperty(window,"__linkSuffix",{value:token,configurable:false});window.fetch=local
  new Function(shell)();new Function('fetch',script)(local)
 })().catch(e=>{
