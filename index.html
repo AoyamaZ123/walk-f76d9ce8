@@ -4,17 +4,133 @@
  if(!token){say.textContent="请复制包含 # 后面内容的完整分享链接再打开。";return}
  if(!globalThis.crypto?.subtle){say.textContent="请用手机自带浏览器打开完整链接。";return}
  const key=await crypto.subtle.importKey("raw",Uint8Array.from(atob(token.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0)),"AES-GCM",false,["decrypt"])
- const net=window.fetch.bind(window),decode=b=>JSON.parse(new TextDecoder().decode(b))
- async function get(path){
-   for(let i=0;i<4;i++){
-    const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),i?46000:24000)
-    try{
-     const r=await net('./'+path+(i?'?r='+Date.now():path==='now.bin'?'?t='+Math.floor(Date.now()/120000):''),{credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal,cache:path==='now.bin'?'no-store':'default'})
-     if(!r.ok)throw Error('HTTP '+r.status)
-     const b=new Uint8Array(await r.arrayBuffer())
-     return await crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12)},key,b.subarray(12))
-    }catch(e){if(i===3||e.name==='OperationError')throw e}finally{clearTimeout(t)}
+ const decode=b=>JSON.parse(new TextDecoder().decode(b))
+ const net=window.fetch.bind(window),pause=t=>new Promise(r=>setTimeout(r,t))
+ const open=b=>crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12)},key,b.subarray(12))
+ const queue=[],states=new Map(),loaded=new Map()
+ let inflight=0,stalls=0,wire=0,lastPrint=0,batch=''
+ const announce=()=>{
+  if(Date.now()-lastPrint<310)return
+  lastPrint=Date.now()
+  const box=document.getElementById('load')
+  if(!box||box.hidden||box.classList.contains('gone'))return
+  const tag=document.getElementById('transfer99')
+  if(!tag)return
+  const total=Array.from(loaded.values()).reduce((a,n)=>a+n,0)
+  const busy=Array.from(states.values()).filter(q=>q<0).length
+  const msg=busy?'连接恢复中，已下载的部分会保留':batch||'正在下载模型'
+  tag.textContent=msg+'  ·  '+(total/1048576).toFixed(1)+' MB'
+ }
+ const save=async(url,b,done=false)=>{
+  if(!store)return
+  try{await store.put(url,new Response(b,{headers:{'x-local-complete':done?'1':'0'}}))}catch{}
+ }
+ let store=null
+ try{if(window.caches)store=await Promise.race([caches.open('model-99'),pause(800)])}catch{}
+ const progress=(path,n)=>{loaded.set(path,n);announce()}
+ function slot(fn,rank=1){
+  return new Promise((resolve,reject)=>{
+   queue.push({fn,resolve,reject,rank})
+   queue.sort((a,b)=>a.rank-b.rank)
+   pump()
+  })
+ }
+ function pump(){
+  const cap=stalls>=2?2:3
+  while(queue.length&&inflight<cap){
+   const {fn,resolve,reject}=queue.shift()
+   inflight++
+   Promise.resolve().then(fn).then(resolve,reject).finally(()=>{inflight--;pump()})
+  }
+ }
+ // All persistent entries contain only the original ciphertext. A key,
+ // manifest or view fragment is never included in a cache URL.
+ async function get(path,rank=1){
+  const manifest=path==='now.bin'
+  if(!manifest&&!/^[0-9a-f]{28}\.bin$/.test(path))throw Error('Resource')
+  const uri=new URL('./'+path,location.href).href
+  let parts=[],n=0,checkpoint=0
+  if(store&&!manifest){
+   try{
+    const saved=await store.match(uri)
+    if(saved){
+     const a=new Uint8Array(await saved.arrayBuffer())
+     if(saved.headers.get('x-local-complete')==='1'){
+      const buf=await open(a);progress(path,a.length);return buf
+     }
+     if(a.length>0){n=checkpoint=a.length;parts=[a];progress(path,n)}
+    }
+   }catch{try{await store.delete(uri)}catch{}}
+  }
+  const fresh=()=>{parts=[];n=checkpoint=0}
+  const snap=async()=>{
+   if(manifest||!n||n===checkpoint||!store)return
+   const blob=new Blob(parts)
+   await save(uri,blob)
+   checkpoint=n
+  }
+  let attempts=0
+  for(;;){
+   const before=n
+   try{
+    const result=await slot(async()=>{
+     const ctrl=new AbortController(),resume=n>0
+     let timer
+     const watch=ms=>{clearTimeout(timer);timer=setTimeout(()=>ctrl.abort(),ms)}
+     try{
+      states.set(path,1)
+      watch(14000+Math.min(18000,attempts*5000))
+      const url=uri+(attempts?'?r='+Date.now():manifest?'?t='+Math.floor(Date.now()/120000):'')
+      const r=await net(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal,cache:'no-store',
+        headers:resume?{Range:'bytes='+n+'-'}:{}})
+      if(!r.ok||/text\/html/i.test(r.headers.get('content-type')||'')){
+       if(r.status===416)fresh()
+       throw Error('HTTP '+r.status)
+      }
+      if(r.status===206){
+       const range=(r.headers.get('content-range')||'').match(/^bytes (\d+)-(\d+)\/(\d+)$/)
+       if(!range||Number(range[1])!==n||r.headers.get('content-encoding')){fresh();throw Error('Range')}
+      }else if(resume)fresh()
+      watch(18000)
+      const append=a=>{
+       parts.push(a);n+=a.byteLength;wire+=a.byteLength
+       if(n>8388608)throw Error('Size')
+       if(!manifest)progress(path,n)
+      }
+      if(r.body&&r.body.getReader){
+       const reader=r.body.getReader()
+       for(;;){
+        const step=await reader.read()
+        if(step.done)break
+        append(step.value);watch(18000)
+        if(n-checkpoint>=393216)await snap()
+       }
+      }else append(new Uint8Array(await r.arrayBuffer()))
+      clearTimeout(timer)
+      const b=new Uint8Array(n)
+      let p=0
+      for(const a of parts){b.set(a,p);p+=a.byteLength}
+      let clear
+      try{clear=await open(b)}catch(e){
+       fresh()
+       if(store&&!manifest)try{await store.delete(uri)}catch{}
+       throw e
+      }
+      if(!manifest)await save(uri,b,true)
+      states.delete(path);stalls=Math.max(0,stalls-1)
+      return clear
+     }finally{clearTimeout(timer)}
+    },rank)
+    return result
+   }catch(e){
+    if(manifest&&e.name==='OperationError')throw e
+    stalls++;states.set(path,-1);announce()
+    await snap()
+    attempts=n>before+32768?1:attempts+1
+    if(attempts>=(manifest?3:6))throw e
+    await pause(Math.min(3900,250*Math.pow(2,attempts-1))+Math.random()*200)
    }
+  }
  }
  const version=async()=>decode(await get('now.bin'))
  const [start,rev,fallback]=await version()
@@ -30,9 +146,17 @@
    const filename=String(u).split('?')[0].split('/').pop()
    if(filename==='latest.json')return new Response(JSON.stringify({revision:(await version())[1],format:1}),{headers:{'Content-Type':'application/json'}})
    if(!Object.prototype.hasOwnProperty.call(data,filename))throw Error('resource missing')
-   return new Response(await get(data[filename]),{headers:{'Content-Type':'application/octet-stream'}})
+   return new Response(await get(data[filename],filename.startsWith('m-')?0:1),{headers:{'Content-Type':'application/octet-stream'}})
  }
  document.open();document.write(html);document.close()
+ const root99=document.querySelector('#message')
+ if(root99){
+  const tag=document.createElement('div')
+  tag.id='transfer99'
+  tag.style.cssText='font-size:12px;line-height:20px;margin-top:5px;color:#50685e;font-variant-numeric:tabular-nums'
+  root99.insertAdjacentElement('afterend',tag)
+ }
+ document.addEventListener('visibilitychange',announce)
  Object.defineProperty(window,"__linkSuffix",{value:token,configurable:false});window.fetch=local
  new Function(shell)();new Function('fetch',script)(local)
 })().catch(e=>{
