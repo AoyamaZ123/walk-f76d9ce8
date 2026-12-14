@@ -165,6 +165,101 @@
    }
   }catch{}
  })()
+ // A small encrypted view from the exact starting eye. No camera changes
+ // for deep links, no dependency on this transfer for the 3D viewer.
+ let turnPreview=null,closed108=false,count108=()=>null
+ async function turn108(){
+  if(!/^#room-0~k[0-9A-Za-z_-]{43}$/.test(location.hash)||!CSS.supports('transform-style','preserve-3d'))return
+  const buf=await get('e39e945797cf74a4ab8f19681497.bin',-3)
+  if(closed108)return
+  const urls=[],sizes=new DataView(buf)
+  const el=(parent,style,tag='div')=>{const o=document.createElement(tag);o.style.cssText=style;if(parent)parent.appendChild(o);return o}
+  const wrap=el(null,'position:fixed;inset:0;z-index:10050;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:#ebe5d8;cursor:grab;transition:opacity .33s;color:#fff;font:14px/1.6 system-ui,sans-serif')
+  wrap.id='early108'
+  const box=el(wrap,'position:absolute;inset:0;perspective-origin:50% 50%;pointer-events:none')
+  const globe=el(box,'position:absolute;left:50%;top:50%;width:0;height:0;transform-style:preserve-3d;transform-origin:0 0')
+  const badge=el(wrap,'position:absolute;bottom:calc(28px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:12px 20px;background:rgba(19,42,35,.84);box-shadow:0 4px 22px #0002;border-radius:26px;white-space:nowrap;text-align:center;font-variant-numeric:tabular-nums;overflow:hidden')
+  const line=el(badge,'display:flex;gap:11px;align-items:center')
+  const instruction=el(line,'letter-spacing:.05em')
+  instruction.textContent='拖动环顾客厅'
+  const info=el(line,'padding-left:11px;border-left:1px solid #fff5;color:#f4efde;font-size:12px')
+  const bar=el(badge,'position:absolute;bottom:1px;left:8%;width:84%;height:2px;background:#fff2;border-radius:2px')
+  const fill=el(bar,'width:0;height:100%;background:#f6daa0;border-radius:2px;transition:width .3s')
+  const retry=el(badge,'margin:6px auto 0;font:13px/22px system-ui;color:#fff;text-decoration:underline;border:0;background:none;padding:2px 12px','button')
+  retry.hidden=true;retry.textContent='重新连接'
+  let yaw=Math.atan2(-1655,-2345),pitch=Math.atan2(-142,Math.hypot(1655,2345)),down=null,dirty=false,fov=76,W=0,H=0,focus=0,clock=0,finished=false
+  const clear=()=>{for(const url of urls)URL.revokeObjectURL(url);urls.length=0}
+  try{
+   let start=24
+   const waiting=[]
+   for(let i=0;i<6;i++){
+    const len=sizes.getUint32(4*i,true)
+    if(len<=0||start+len>buf.byteLength)throw Error('Preview')
+    const url=URL.createObjectURL(new Blob([new Uint8Array(buf,start,len)],{type:'image/webp'}))
+    urls.push(url);start+=len
+    const face=el(globe,'width:1025px;height:1025px;max-width:none;max-height:none;left:-512.5px;top:-512.5px;position:absolute;backface-visibility:hidden;pointer-events:none;transform:rotateY('+[0,-90,-180,90,0,0][i]+'deg) rotateX('+[0,0,0,0,-90,90][i]+'deg) translateZ(-512px)','img')
+    face.alt='';face.draggable=false;face.src=url
+    waiting.push(face.decode())
+   }
+   if(start!==buf.byteLength)throw Error('Preview')
+   await Promise.all(waiting)
+   if(closed108||!/^#room-0~k[0-9A-Za-z_-]{43}$/.test(location.hash)){clear();return}
+  }catch{clear();return}
+  const render=()=>{globe.style.transform='translateZ('+focus+'px) rotateX('+pitch+'rad) rotateY('+yaw+'rad)'}
+  const exit=(fade)=>{
+   if(finished)return
+   finished=true;clearInterval(clock)
+   wrap.style.pointerEvents='none';wrap.style.opacity='0'
+   const dispose=()=>{wrap.remove();clear();turnPreview=null;delete globalThis.__turn108}
+   if(fade)setTimeout(dispose,350)
+   else dispose()
+  }
+  function update(){
+   const w=wrap.clientWidth,h=wrap.clientHeight
+   if(w>0&&h>0&&(W!==w||H!==h)){
+    W=w;H=h;fov=76+(h>w?Math.min(24,15*(h/w-1)):0)
+    focus=.5*h/Math.tan(fov*Math.PI/360)
+    box.style.perspective=focus+'px'
+    render()
+   }
+   const load=document.getElementById('load')
+   if(load?.classList.contains('gone')){exit(true);return}
+   if(document.getElementById('bar')?.hidden||globalThis.__turnError){exit(false);return}
+   const hand=parseFloat(document.getElementById('stat')?.textContent)||0
+   const stat=Math.max(hand,count108()||0)
+   const busy=Array.from(states.values()).some(n=>n<0)
+   const bytes=Array.from(loaded.values()).reduce((a,n)=>a+n,0)
+   const sum=(bytes/1048576).toFixed(1)
+   info.textContent=navigator.onLine===false?'离线，等待网络':busy?'正在重连 · '+sum+' MB':stat>=97?'即将进入全屋':'全屋加载中 · '+(stat>0?Math.floor(stat)+'%':sum+' MB')
+   fill.style.width=Math.max(1,stat)+'%'
+   retry.hidden=!(busy||document.getElementById('retry')?.hidden===false)
+  }
+  function attach(){
+   if(finished)return
+   document.body.appendChild(wrap)
+   retry.onclick=()=>location.reload()
+   wrap.oncontextmenu=e=>e.preventDefault()
+   wrap.onpointerdown=e=>{
+    if(down||e.target===retry)return
+    try{wrap.setPointerCapture(e.pointerId)}catch{}
+    down=[e.clientX,e.clientY,e.pointerId];wrap.style.cursor='grabbing'
+   }
+   wrap.onpointermove=e=>{
+    if(!down||down[2]!==e.pointerId||closed108)return
+    const dx=e.clientX-down[0],dy=e.clientY-down[1]
+    const k=(e.pointerType==='mouse'?.00345:-Math.min(.0062,Math.max(.0039,2.55/Math.min(W,H))))*fov/74
+    down[0]=e.clientX;down[1]=e.clientY
+    yaw+=dx*k;pitch=Math.max(-1.556,Math.min(1.556,pitch-dy*k))
+    if(dx||dy){dirty=true;instruction.textContent='客厅环顾';render()}
+   }
+   wrap.onlostpointercapture=wrap.onpointerup=wrap.onpointercancel=e=>{if(down?.[2]===e.pointerId){down=null;wrap.style.cursor='grab'}}
+   globalThis.__turn108=()=>{closed108=true;return dirty?[yaw,pitch]:null}
+   update()
+  }
+  turnPreview={attach,detach:()=>{down=null;wrap.remove()},exit}
+  clock=setInterval(update,180);attach()
+ }
+ turn108().catch(()=>{})
  const live=version(b=>{proof=b})
  const remembered=await old
  let restored=false,latest
@@ -189,7 +284,14 @@
    if(!Object.prototype.hasOwnProperty.call(data,filename))throw Error('resource missing')
    return new Response(await get(data[filename],filename.startsWith('m-')?0:1),{headers:{'Content-Type':'application/octet-stream'}})
  }
+ turnPreview?.detach()
  document.open();document.write(html);document.close()
+ turnPreview?.attach()
+ globalThis.__size108=names=>{
+  const all=names.map(([name,size])=>[data[name],size+28])
+  const sum=all.reduce((v,p)=>v+p[1],0)
+  count108=()=>2+94*all.reduce((v,[id,n])=>v+Math.min(n,loaded.get(id)||0),0)/Math.max(1,sum)
+ }
  Object.defineProperty(window,'__complete99',{value:async names=>{
   if(!store||!names.every(name=>data[name]))return false
   for(const name of names){
@@ -203,6 +305,10 @@
   const ready=new MutationObserver(()=>{
    if(!frame99.classList.contains('gone'))return
    ready.disconnect()
+   closed108=true
+   delete globalThis.__size108
+   count108=()=>null
+   turnPreview?.exit(true)
    if(!restored&&proof)save(marker,proof,true)
   })
   ready.observe(frame99,{attributes:true,attributeFilter:['class']})
@@ -219,6 +325,7 @@
  Object.defineProperty(window,"__linkSuffix",{value:token,configurable:false});window.fetch=local
  new Function(shell)();new Function('fetch',script)(local)
 })().catch(e=>{
+ globalThis.__turnError=true
  const state=document.getElementById('state')||document.getElementById('message')
  if(state)state.textContent=e.name==='OperationError'?'链接不完整，请复制完整分享链接。':'加载未完成，请重试或用手机自带浏览器打开。'
  const retry=document.getElementById('retry')||document.querySelector('button')
