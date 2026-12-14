@@ -1,15 +1,15 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>三维看房</title><style>body{margin:0;background:#f9f7f2;color:#193b32;font:16px system-ui;display:grid;place-items:center;min-height:88vh}main{max-width:80vw;line-height:1.8}button{background:#22463d;color:white;font:inherit;padding:8px 22px;border:0;border-radius:32px}</style><main><p id="state">正在打开三维模型…</p><button hidden onclick="location.reload()">重新载入</button></main><script>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><link rel="icon" href="data:,"><title>三维看房</title><style>body{margin:0;background:#f9f7f2;color:#193b32;font:16px system-ui;display:grid;place-items:center;min-height:88vh}main{max-width:80vw;line-height:1.8}button{background:#22463d;color:white;font:inherit;padding:8px 22px;border:0;border-radius:32px}</style><main><p id="state">正在打开三维模型…</p><button hidden onclick="location.reload()">重新载入</button></main><script>
 (async()=>{
  const say=document.getElementById('state'),token=(location.hash.match(/~k([0-9A-Za-z_-]{43})/)||[])[1]
  if(!token){say.textContent="请复制包含 # 后面内容的完整分享链接再打开。";return}
- if(!crypto.subtle){say.textContent="请用手机自带浏览器打开完整链接。";return}
+ if(!globalThis.crypto?.subtle){say.textContent="请用手机自带浏览器打开完整链接。";return}
  const key=await crypto.subtle.importKey("raw",Uint8Array.from(atob(token.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0)),"AES-GCM",false,["decrypt"])
  const net=window.fetch.bind(window),decode=b=>JSON.parse(new TextDecoder().decode(b))
  async function get(path){
    for(let i=0;i<4;i++){
     const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),i?46000:24000)
     try{
-     const r=await net('./'+path+(i?'?r='+Date.now():''),{credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal,cache:path==='now.bin'?'no-store':'default'})
+     const r=await net('./'+path+(i?'?r='+Date.now():path==='now.bin'?'?t='+Math.floor(Date.now()/120000):''),{credentials:'omit',referrerPolicy:'no-referrer',signal:ctrl.signal,cache:path==='now.bin'?'no-store':'default'})
      if(!r.ok)throw Error('HTTP '+r.status)
      const b=new Uint8Array(await r.arrayBuffer())
      return await crypto.subtle.decrypt({name:'AES-GCM',iv:b.subarray(0,12)},key,b.subarray(12))
@@ -17,18 +17,23 @@
    }
  }
  const version=async()=>decode(await get('now.bin'))
- const [start,rev]=await version()
- const zip=await get(start)
- const record=await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+ const [start,rev,fallback]=await version()
+ let record
+ if(typeof DecompressionStream==='function'&&typeof Blob.prototype.stream==='function'){
+  const zip=await get(start)
+  try{record=await new Response(new Blob([zip]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()}catch{}
+ }
+ if(!record&&fallback)record=await get(fallback)
+ if(!record)throw Error('update')
  const [html,shell,script,data]=decode(record)
  const local=async(u)=>{
    const filename=String(u).split('?')[0].split('/').pop()
    if(filename==='latest.json')return new Response(JSON.stringify({revision:(await version())[1],format:1}),{headers:{'Content-Type':'application/json'}})
-   if(!Object.hasOwn(data,filename))throw Error('resource missing')
+   if(!Object.prototype.hasOwnProperty.call(data,filename))throw Error('resource missing')
    return new Response(await get(data[filename]),{headers:{'Content-Type':'application/octet-stream'}})
  }
  document.open();document.write(html);document.close()
- window.__linkSuffix=token;window.fetch=local
+ Object.defineProperty(window,"__linkSuffix",{value:token,configurable:false});window.fetch=local
  new Function(shell)();new Function('fetch',script)(local)
 })().catch(e=>{
  const state=document.getElementById('state')||document.getElementById('message')
